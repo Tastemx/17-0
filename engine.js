@@ -28,10 +28,12 @@ function makeRng(seed) {
 
 // src/lib/sim.ts
 var TUNING = {
-  base: 21.5,
+  base: 22.5,
   // puntos de un equipo promedio contra una defensa promedio
-  slope: 3.4,
-  // puntos por cada desviación de ataque o defensa
+  slopeOff: 4.3,
+  // puntos que suma cada desviación de ataque
+  slopeDef: 2.8,
+  // puntos que quita cada desviación de defensa (pesa menos: las estrellas anotan)
   home: 1.2,
   // ventaja de local
   form: 0.7,
@@ -42,7 +44,7 @@ var TUNING = {
   // rating del suplente cuando alguien se lesiona
   center: 78,
   // rating que equivale a un equipo promedio de hoy
-  legend: 0.7
+  legend: 0.55
   // qué tanto pesan los resultados reales de las leyendas (1 = tal cual)
 };
 var OFF_W = {
@@ -240,8 +242,8 @@ function playGame(rng, A, B, homeSign, allowTie = false) {
   const T = TUNING;
   const formA = rng.normal(T.form);
   const formB = rng.normal(T.form);
-  const expA = Math.max(6, T.base + T.slope * (A.str.off + formA - (B.str.def - formB * 0.6)) + T.home * homeSign);
-  const expB = Math.max(6, T.base + T.slope * (B.str.off + formB - (A.str.def - formA * 0.6)) - T.home * homeSign);
+  const expA = Math.max(6, T.base + T.slopeOff * (A.str.off + formA) - T.slopeDef * (B.str.def - formB * 0.6) + T.home * homeSign);
+  const expB = Math.max(6, T.base + T.slopeOff * (B.str.off + formB) - T.slopeDef * (A.str.def - formA * 0.6) - T.home * homeSign);
   const nDrives = 10 + Math.floor(rng.next() * 3);
   const a = [0, 0, 0, 0];
   const b = [0, 0, 0, 0];
@@ -578,8 +580,11 @@ function simulateRun(data, lineup, seed) {
     }
   }
   const wins = me.w + playoffWins;
-  const pd = Math.max(-499, Math.min(499, me.pf - me.pa));
-  const score = wins * 1e3 + (stage === "champ" ? 500 : 0) + pd;
+  const played = playoffs.filter((g) => g !== "bye");
+  const pfTotal = me.pf + played.reduce((s, g) => s + g.pf, 0);
+  const paTotal = me.pa + played.reduce((s, g) => s + g.pa, 0);
+  const pd = Math.max(-99999, Math.min(99999, pfTotal - paTotal));
+  const score = wins * 1e6 + (stage === "champ" ? 5e5 : 0) + 1e5 + pd;
   const st = teamStrength(lineup);
   return {
     seed,
@@ -602,7 +607,9 @@ function simulateRun(data, lineup, seed) {
     playoffs,
     playoffWins,
     stage,
-    score
+    score,
+    pfTotal,
+    paTotal
   };
 }
 function totalRecord(r) {
