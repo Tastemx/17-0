@@ -36,7 +36,7 @@ var TUNING = {
   // puntos que quita cada desviación de defensa (pesa menos: las estrellas anotan)
   home: 1.2,
   // ventaja de local
-  form: 0.7,
+  form: 0.5,
   // qué tanto cambia un equipo de un partido a otro (sorpresas)
   amp: 1,
   // las estrellas juntas rinden un poco más que la suma
@@ -44,8 +44,16 @@ var TUNING = {
   // rating del suplente cuando alguien se lesiona
   center: 78,
   // rating que equivale a un equipo promedio de hoy
-  legend: 0.55
+  legend: 0.55,
   // qué tanto pesan los resultados reales de las leyendas (1 = tal cual)
+  toBase: 0.11,
+  // probabilidad base de perder el balón en un drive
+  toDef: 0.03,
+  // cuánto sube por cada desviación de la defensa rival
+  toQb: 0.02,
+  // cuánto baja por cada desviación del QB propio
+  star: 1
+  // bono extra para equipos muy por encima del promedio (hace que los de 99 dominen)
 };
 var OFF_W = {
   QB: 0.32,
@@ -256,7 +264,7 @@ function playGame(rng, A, B, homeSign, allowTie = false) {
       td: Math.min(0.62, Math.max(0.02, 0.215 * Math.pow(m, 1.25))),
       fga: Math.min(0.3, Math.max(0.06, 0.17 * Math.pow(m, 0.4))),
       fgMake: Math.min(0.97, Math.max(0.6, 0.82 + 0.035 * me.str.k)),
-      to: Math.min(0.3, Math.max(0.08, 0.16 + 0.03 * them.str.def - 0.02 * z(me.ratings.QB ?? 75)))
+      to: Math.min(0.3, Math.max(0.03, T.toBase + T.toDef * them.str.def - T.toQb * z(me.ratings.QB ?? 75)))
     };
   };
   const pa = probs(expA, A, B);
@@ -339,7 +347,11 @@ function teamStrength(lineup, out = /* @__PURE__ */ new Set()) {
     offR += w * r(s);
   }
   off *= TUNING.amp;
-  const def = z(r("DEF"));
+  let def = z(r("DEF"));
+  if (TUNING.star) {
+    off += TUNING.star * Math.max(0, off - 1.2) ** 2;
+    def += TUNING.star * Math.max(0, def - 1.2) ** 2;
+  }
   const ovr = Math.round(offR * 0.62 + r("DEF") * 0.33 + r("K") * 0.05);
   return { off, def, k: z(r("K")), ovr };
 }
