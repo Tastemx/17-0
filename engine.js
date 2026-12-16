@@ -631,8 +631,226 @@ function totalRecord(r) {
   return { w, l };
 }
 
+// src/config.ts
+var DECADE_WEIGHT = {
+  1960: 3,
+  // solo históricos, sale poco
+  1970: 16.2,
+  1980: 16.2,
+  1990: 16.2,
+  2e3: 16.2,
+  2010: 16.2,
+  2020: 16
+};
+
 // src/lib/types.ts
 var SLOTS = ["QB", "RB", "WR1", "WR2", "TE", "OL", "DEF", "K"];
+
+// src/lib/draft.ts
+var SLOTS_FOR = {
+  QB: ["QB"],
+  RB: ["RB"],
+  WR: ["WR1", "WR2"],
+  TE: ["TE"],
+  K: ["K"],
+  OL: ["OL"],
+  DEF: ["DEF"]
+};
+function poolInfo(data, key) {
+  const [fr, dec] = key.split("-");
+  return {
+    fr,
+    decade: Number(dec),
+    city: data.pools[key].l,
+    colors: data.franchises[fr].c
+  };
+}
+function draftOptions(data, key, open, taken = /* @__PURE__ */ new Set()) {
+  const pool = data.pools[key];
+  const out = [];
+  const free = (pos) => SLOTS_FOR[pos].filter((s) => open.includes(s));
+  for (const [name, pos, rating, year, line] of pool.p) {
+    const slots = free(pos);
+    const id = `${key}:${name}:${pos}`;
+    if (!slots.length || taken.has(name)) continue;
+    out.push({ id, kind: "player", name, pos, rating, year, line, slots });
+  }
+  const city = pool.l;
+  if (pool.ol && free("OL").length)
+    out.push({ id: `${key}:OL`, kind: "ol", name: `L\xEDnea ofensiva de ${city}`, pos: "OL", rating: pool.ol[0], year: pool.ol[1], line: pool.ol[2], slots: ["OL"] });
+  if (pool.df && free("DEF").length)
+    out.push({ id: `${key}:DEF`, kind: "def", name: `Defensa de ${city}`, pos: "DEF", rating: pool.df[0], year: pool.df[1], line: pool.df[2], slots: ["DEF"] });
+  return out;
+}
+function makePick(data, key, o, slot) {
+  const info = poolInfo(data, key);
+  return {
+    slot,
+    name: o.name,
+    rating: o.rating,
+    year: o.year,
+    line: o.line,
+    poolKey: key,
+    city: info.city,
+    decade: info.decade,
+    colors: info.colors
+  };
+}
+function pickDecade(decades, rand = Math.random) {
+  const w = decades.map((d) => DECADE_WEIGHT[d] ?? 1);
+  let r = rand() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < decades.length; i++) {
+    r -= w[i];
+    if (r <= 0) return decades[i];
+  }
+  return decades[decades.length - 1];
+}
+function pickPool(candidates, rand = Math.random) {
+  const byDec = /* @__PURE__ */ new Map();
+  for (const k of candidates) {
+    const d2 = Number(k.split("-")[1]);
+    byDec.set(d2, [...byDec.get(d2) ?? [], k]);
+  }
+  const d = pickDecade([...byDec.keys()].sort(), rand);
+  const list = byDec.get(d);
+  return list[Math.floor(rand() * list.length)];
+}
+var newDraftState = () => ({ lineup: {}, used: [], current: null, respins: { c: 0, d: 0 } });
+var openSlots = (st) => SLOTS.filter((s) => !st.lineup[s]);
+var takenNames = (st) => new Set(Object.values(st.lineup).map((p) => p.name));
+function spinCandidates(data, st, kind) {
+  const open = openSlots(st);
+  const taken = takenNames(st);
+  const usable = (k) => !st.used.includes(k) && draftOptions(data, k, open, taken).length > 0;
+  const keys = Object.keys(data.pools);
+  if (kind === "s") return keys.filter(usable);
+  if (!st.current) return [];
+  const cur = poolInfo(data, st.current);
+  return keys.filter((k) => {
+    if (k === st.current || !usable(k)) return false;
+    const i = poolInfo(data, k);
+    return kind === "c" ? i.decade === cur.decade : i.fr === cur.fr;
+  });
+}
+var randomDraw = (rand) => (cands, kind) => kind === "c" ? cands[Math.floor(rand() * cands.length)] : pickPool(cands, rand);
+function stepDraft(data, st, a, maxRespins, draw) {
+  const next = { lineup: { ...st.lineup }, used: [...st.used], current: st.current, respins: { ...st.respins } };
+  if (Array.isArray(a)) {
+    if (a[0] !== "p" || typeof a[1] !== "string" || !st.current) throw new Error("elecci\xF3n fuera de turno");
+    const o = draftOptions(data, st.current, openSlots(st), takenNames(st)).find((x) => x.id === a[1]);
+    if (!o) throw new Error("ese jugador no sali\xF3 en la ruleta");
+    const slot = o.slots[0];
+    next.lineup[slot] = makePick(data, st.current, o, slot);
+    next.current = null;
+    return next;
+  }
+  if (a === "s") {
+    if (st.current) throw new Error("falta elegir antes de girar");
+  } else if (a === "c" || a === "d") {
+    if (!st.current) throw new Error("no hay giro que cambiar");
+    if (st.respins[a] >= maxRespins) throw new Error("ya no quedan re-giros");
+    next.respins[a] += 1;
+  } else throw new Error("acci\xF3n desconocida");
+  const cands = spinCandidates(data, st, a);
+  if (!cands.length) throw new Error("no hay a d\xF3nde girar");
+  const target = draw(cands, a);
+  if (!cands.includes(target)) throw new Error("giro no v\xE1lido");
+  next.used.push(target);
+  next.current = target;
+  return next;
+}
+function replayDraft(data, log, rand, maxRespins) {
+  if (!Array.isArray(log) || log.length > 400) return { error: "draft no v\xE1lido" };
+  const draw = randomDraw(rand);
+  let st = newDraftState();
+  try {
+    for (const a of log) st = stepDraft(data, st, a, maxRespins, draw);
+  } catch (e) {
+    return { error: e.message };
+  }
+  return st;
+}
+var draftComplete = (st) => SLOTS.every((s) => st.lineup[s]);
+
+// src/lib/moderation.ts
+var LEET = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", $: "s", "!": "i" };
+var ANYWHERE = [
+  "fuck",
+  "motherf",
+  "pendej",
+  "verga",
+  "chinga",
+  "mierda",
+  "maricon",
+  "cabron",
+  "pedofil",
+  "hitler",
+  "nigger",
+  "nigga",
+  "cunt",
+  "whore",
+  "asshole",
+  "porno",
+  "panocha",
+  "culero",
+  "hijodeputa",
+  "putamadre",
+  "malparid",
+  "gonorrea",
+  "hijueputa",
+  "faggot"
+];
+var WORD_START = [
+  "puta",
+  "puto",
+  "joto",
+  "culo",
+  "zorra",
+  "marica",
+  "bitch",
+  "shit",
+  "slut",
+  "rape",
+  "pussy",
+  "retard",
+  "violad",
+  "ojete",
+  "penis",
+  "vagina",
+  "sexo",
+  "dildo",
+  "mamada"
+];
+var base = (t) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[0134578@$!]/g, (c) => LEET[c] ?? c);
+var hasDouble = (w) => /(.)\1/.test(w);
+var PASSES = [
+  { fix: (t) => t, words: () => true },
+  { fix: (t) => t.replace(/(.)\1+/g, "$1"), words: (w) => !hasDouble(w) },
+  // puuuta → puta (pero "Zora" no es "zorra")
+  { fix: (t) => t.replace(/(.)\1{2,}/g, "$1$1"), words: () => true }
+  // zorrrra → zorra
+];
+function isOffensive(text) {
+  const b = base(text);
+  for (const { fix, words } of PASSES) {
+    const n = fix(b);
+    const joined = n.replace(/[^a-z]/g, "");
+    if (ANYWHERE.some((w) => words(w) && joined.includes(w))) return true;
+    const parts = [];
+    let run = "";
+    for (const p of n.split(/[^a-z]+/).filter(Boolean)) {
+      if (p.length === 1) run += p;
+      else {
+        if (run) parts.push(run);
+        run = "";
+        parts.push(p);
+      }
+    }
+    if (run) parts.push(run);
+    if (parts.some((p) => WORD_START.some((w) => words(w) && p.startsWith(w)))) return true;
+  }
+  return false;
+}
 
 // src/lib/duel.ts
 function challengeLineup(data, ch) {
@@ -641,14 +859,14 @@ function challengeLineup(data, ch) {
     const pool = data.pools[key];
     if (!pool || !SLOTS.includes(slot)) return null;
     const [fr, dec] = key.split("-");
-    const base = { slot, poolKey: key, city: pool.l, decade: Number(dec), colors: data.franchises[fr].c };
+    const base2 = { slot, poolKey: key, city: pool.l, decade: Number(dec), colors: data.franchises[fr].c };
     let pick = null;
-    if (slot === "OL" && pool.ol) pick = { ...base, name: `L\xEDnea ofensiva de ${pool.l}`, rating: pool.ol[0], year: pool.ol[1], line: pool.ol[2] };
-    else if (slot === "DEF" && pool.df) pick = { ...base, name: `Defensa de ${pool.l}`, rating: pool.df[0], year: pool.df[1], line: pool.df[2] };
+    if (slot === "OL" && pool.ol) pick = { ...base2, name: `L\xEDnea ofensiva de ${pool.l}`, rating: pool.ol[0], year: pool.ol[1], line: pool.ol[2] };
+    else if (slot === "DEF" && pool.df) pick = { ...base2, name: `Defensa de ${pool.l}`, rating: pool.df[0], year: pool.df[1], line: pool.df[2] };
     else {
       const pos = slot.replace(/\d/, "");
       const p = pool.p.find((x) => x[0] === name && x[1] === pos);
-      if (p) pick = { ...base, name: p[0], rating: p[2], year: p[3], line: p[4] };
+      if (p) pick = { ...base2, name: p[0], rating: p[2], year: p[3], line: p[4] };
     }
     if (!pick) return null;
     out[slot] = pick;
@@ -657,6 +875,10 @@ function challengeLineup(data, ch) {
 }
 export {
   challengeLineup,
+  draftComplete,
+  isOffensive,
+  makeRng,
+  replayDraft,
   simulateRun,
   totalRecord
 };
