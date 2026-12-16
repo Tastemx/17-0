@@ -52,8 +52,10 @@ var TUNING = {
   // cuánto sube por cada desviación de la defensa rival
   toQb: 0.02,
   // cuánto baja por cada desviación del QB propio
-  star: 1
+  star: 1,
   // bono extra para equipos muy por encima del promedio (hace que los de 99 dominen)
+  finalBoost: 2.5
+  // fuerza extra de la leyenda #1 SOLO en el Gran Juego (lo hace más difícil de ganar)
 };
 var OFF_W = {
   QB: 0.32,
@@ -578,8 +580,10 @@ function simulateRun(data, lineup, seed) {
       const lg = ladder[i];
       const lu = legendLineup(data, lg);
       const homeSign = round === 3 ? 0 : seedIdx <= 3 ? 1 : -1;
+      const side = legendSide(data, lg);
+      if (round === 3) side.str = { ...side.str, off: side.str.off + TUNING.finalBoost, def: side.str.def + TUNING.finalBoost };
       const g = playUser(
-        { key: lg.key, name: `${lg.city} ${lg.year}`, colors: data.franchises[lg.key.split("-")[0]]?.c ?? ["#444", "#999"], side: legendSide(data, lg), rank: lg.rank, lineup: lu },
+        { key: lg.key, name: `${lg.city} ${lg.year}`, colors: data.franchises[lg.key.split("-")[0]]?.c ?? ["#444", "#999"], side, rank: lg.rank, lineup: lu },
         homeSign,
         19 + round,
         ROUND_NAMES[round],
