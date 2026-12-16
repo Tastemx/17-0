@@ -600,7 +600,7 @@ function simulateRun(data, lineup, seed) {
   const pfTotal = me.pf + played.reduce((s, g) => s + g.pf, 0);
   const paTotal = me.pa + played.reduce((s, g) => s + g.pa, 0);
   const pd = Math.max(-99999, Math.min(99999, pfTotal - paTotal));
-  const score = wins * 1e6 + (stage === "champ" ? 5e5 : 0) + 1e5 + pd;
+  const score = (stage === "champ" ? 1e8 : 0) + wins * 1e6 + 1e5 + pd;
   const st = teamStrength(lineup);
   return {
     seed,
